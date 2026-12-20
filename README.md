@@ -35,7 +35,7 @@ Rules live in [`references/guard_rules.json`](references/guard_rules.json) - edi
 ## Install
 
 ```bash
-git clone https://github.com/YOUR_GITHUB_USERNAME/claude-guard-lite
+git clone https://github.com/Illenom-Elo/claude-guard-lite
 cd claude-guard-lite
 
 # 1. Preview the merged .claude/settings.json (dry-run is the default)
