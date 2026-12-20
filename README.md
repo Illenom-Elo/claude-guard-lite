@@ -99,7 +99,7 @@ python -m unittest discover -s tests -v
 
 The commercial edition (single-seat license) adds the layer Lite deliberately leaves out:
 
-| Capability | Lite (MIT) | Pro ($15, launch $12) |
+| Capability | Lite (MIT) | Pro ($7, launch $6) |
 | --- | --- | --- |
 | Shell + write-tool guard, installer, BOM/GBK decoding | Yes | Yes |
 | Pre-edit and pre-shell per-file snapshots (including `.env`) | - | Yes |
