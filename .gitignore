@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+.agent-guard/
+.agent-guard-backups/
+.claude/settings.json.bak-*

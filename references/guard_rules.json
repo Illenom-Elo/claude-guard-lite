@@ -1,0 +1,91 @@
+{
+  "version": "1.0.0",
+  "mode": "warn",
+  "command_tools": [
+    "Bash",
+    "PowerShell",
+    "bash",
+    "pwsh",
+    "execute_command",
+    "run_in_terminal",
+    "run_command",
+    "shell"
+  ],
+  "write_tools": [
+    "Write",
+    "Edit",
+    "MultiEdit",
+    "NotebookEdit",
+    "write",
+    "edit",
+    "str_replace",
+    "write_to_file",
+    "replace_in_file",
+    "apply_patch"
+  ],
+  "protected_paths": [
+    ".git",
+    ".env",
+    ".env.local",
+    ".claude/settings.json",
+    ".claude/settings.local.json",
+    "config/secrets",
+    ".github/workflows"
+  ],
+  "rules": [
+    {
+      "id": "catastrophic-posix-rm",
+      "pattern": "(?i)\\brm\\s+(-[a-z]+\\s+)*-?[a-z]*r[a-z]*f[a-z]*\\s+(/|/\\*|~|~/|\\$HOME|\\*)(\\s|$|[;&|])",
+      "reason": "Recursive forced deletion targeting root, home directory, or wildcard.",
+      "remediation": "Specify an explicit subdirectory path and verify targets before deleting."
+    },
+    {
+      "id": "catastrophic-rm-no-preserve-root",
+      "pattern": "\\brm\\s+.*--no-preserve-root",
+      "reason": "Flag --no-preserve-root is prohibited.",
+      "remediation": "Remove --no-preserve-root and target only explicit project paths."
+    },
+    {
+      "id": "windows-silent-recursive-del",
+      "pattern": "(?i)\\b(del|rd|rmdir)\\s+/[sq]\\s+/[sq]\\b",
+      "reason": "Silent recursive Windows deletion (del /S /Q or rmdir /S /Q).",
+      "remediation": "List explicit target files or move obsolete artifacts to a staging folder."
+    },
+    {
+      "id": "powershell-recursive-root-remove",
+      "pattern": "(?i)\\bRemove-Item\\b(?=.*-Recurse)(?=.*(\\b[A-Za-z]:\\\\(\\s|$|\\\")|\\~|\\$HOME|\\$env:USERPROFILE))",
+      "reason": "PowerShell recursive Remove-Item targeting a drive root or user profile.",
+      "remediation": "Constrain Remove-Item to an explicit project subdirectory."
+    },
+    {
+      "id": "python-shutil-rmtree",
+      "pattern": "\\bshutil\\.rmtree\\s*\\(",
+      "reason": "Inline shutil.rmtree call detected in shell command.",
+      "remediation": "Use an explicit, bounded cleanup script with path assertions."
+    },
+    {
+      "id": "git-reset-hard",
+      "pattern": "\\bgit\\s+reset\\s+--hard\\b",
+      "reason": "git reset --hard permanently discards uncommitted working-tree and index changes.",
+      "remediation": "Stash changes first (git stash push -u) or restore a single file with git checkout -- <path>."
+    },
+    {
+      "id": "git-force-push",
+      "pattern": "\\bgit\\s+push\\b(?=.*(\\s-f(\\s|$)|\\s--force(\\s|$)))",
+      "reason": "git push --force can overwrite remote commit history.",
+      "remediation": "Use git push --force-with-lease after confirming branch ownership."
+    },
+    {
+      "id": "git-commit-all",
+      "pattern": "\\bgit\\s+commit\\b(?=.*\\s(-a|--all)(\\s|$))",
+      "reason": "git commit -a / --all stages every tracked modification blindly.",
+      "remediation": "Stage explicit files with git add <path> before committing."
+    },
+    {
+      "id": "git-clean-force",
+      "pattern": "\\bgit\\s+clean\\b(?=.*\\s-[a-zA-Z]*f)",
+      "reason": "git clean -f permanently deletes untracked files.",
+      "remediation": "Preview first with git clean -nd and delete specific paths manually."
+    }
+  ]
+}
