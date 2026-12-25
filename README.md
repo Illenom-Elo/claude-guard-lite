@@ -5,7 +5,7 @@ protected-config overwrites before they run - on native Windows, macOS and Linux
 nothing else (no Node, no WSL, no pip install).
 
 > Free and MIT-licensed. If you want automatic pre-edit snapshots, one-command restore, a decision ledger
-> and a native Stop-gate that refuses to finish on failing tests, see [Claude Guard Pro](#claude-guard-pro).
+> and a native Stop-gate that refuses to finish on failing tests, see [DSHWake Guard Pro](#dshwake-guard-pro).
 
 ## Why
 
@@ -95,7 +95,7 @@ This is a **defense-in-depth seatbelt**, not an OS sandbox or a tamper-proof vau
 python -m unittest discover -s tests -v
 ```
 
-## Claude Guard Pro
+## DSHWake Guard Pro
 
 The commercial edition (single-seat license) adds the layer Lite deliberately leaves out:
 
@@ -108,7 +108,8 @@ The commercial edition (single-seat license) adds the layer Lite deliberately le
 | Native `Stop` / `SubagentStop` verification gate (PASS / FAIL / UNKNOWN) | - | Yes |
 | Unified installer: `--with-stop-gate --verify-cmd "..."` | - | Yes |
 
-Details and checkout: **https://guard.dshwake.ltd**
+Details and overview: **https://guard.dshwake.ltd**
+Direct Pro checkout ($6 launch): **https://l.creem.io/dshwake-github-readme**
 
 ## License
 
