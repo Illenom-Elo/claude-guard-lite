@@ -1,10 +1,12 @@
 {
-  "version": "1.0.0",
+  "version": "2.0.0",
   "mode": "warn",
+  "ledger_file": ".agent-guard/decisions.jsonl",
   "command_tools": [
     "Bash",
-    "PowerShell",
     "bash",
+    "PowerShell",
+    "powershell",
     "pwsh",
     "execute_command",
     "run_in_terminal",
@@ -29,6 +31,7 @@
     ".env.local",
     ".claude/settings.json",
     ".claude/settings.local.json",
+    ".agent-guard",
     "config/secrets",
     ".github/workflows"
   ],
@@ -87,5 +90,12 @@
       "reason": "git clean -f permanently deletes untracked files.",
       "remediation": "Preview first with git clean -nd and delete specific paths manually."
     }
-  ]
+  ],
+  "backup_retention": {
+    "backup_dir": ".agent-guard-backups",
+    "keep_per_file": 5,
+    "keep_total_days": 7,
+    "keep_total_max": 600,
+    "backup_dirty_git_files": true
+  }
 }

@@ -1,19 +1,29 @@
-# Claude Guard Lite
+# DSHWake Guard (Full MIT Edition)
 
-**A zero-dependency `PreToolUse` safety hook for Claude Code.** Blocks catastrophic shell commands and
-protected-config overwrites before they run - on native Windows, macOS and Linux, with Python 3.9+ and
-nothing else (no Node, no WSL, no pip install).
+**100% free & MIT-licensed zero-dependency safety hooks, pre-edit snapshots, atomic restore, decision ledger, and native Stop verification gate for Claude Code** — on native Windows, macOS, and Linux, using Python 3.9+ standard library only (no Node, no WSL, no `pip install`).
 
-> Free and MIT-licensed. If you want automatic pre-edit snapshots, one-command restore, a decision ledger
-> and a native Stop-gate that refuses to finish on failing tests, see [DSHWake Guard Pro](#dshwake-guard-pro).
+> **v2.0.0 Update (2026-12-28):** All previously commercial modules — automatic pre-edit/pre-shell snapshots (`pre_edit_backup.py`), one-command atomic rollback (`restore.py`), JSONL decision ledger + auditor (`ledger.py`, `audit_ledger.py`), and native `Stop`/`SubagentStop` verification gate (`stop_gate.py`, `verify_handoff.py`) — are now **100% open source under the MIT License** in this repository.
+
+Project page: **https://guard.dshwake.ltd**
 
 ## Why
 
-Rules written in `CLAUDE.md` are suggestions. During long refactoring sessions a coding agent can still run
-`git reset --hard`, `git add .`, `rm -rf ~` or `Remove-Item -Recurse` - or quietly rewrite
-`.claude/settings.json` with the `Write` tool. Hooks are code: they run before the tool call and can say no.
+Rules written in `CLAUDE.md` are suggestions. During long refactoring sessions a coding agent can still run `git reset --hard`, `git add .`, `rm -rf ~`, or `Remove-Item -Recurse` — or quietly rewrite `.claude/settings.json` with the `Write` tool. Hooks are code: they run before the tool call and before the turn finishes.
 
-## What it blocks
+## Three Layers, One Lossless Installer
+
+1. **PreToolUse Guard (`scripts/command_guard.py`)**
+   - Blocks or warns on catastrophic POSIX/Windows/PowerShell deletes, history-rewriting git commands, wildcard staging, and `Write`/`Edit`/`MultiEdit`/`NotebookEdit` overwrites targeting `.git`, `.env`, `.claude/settings.json`, `.github/workflows`, `config/secrets`, or the guard scripts themselves.
+   - Rules live in [`references/guard_rules.json`](references/guard_rules.json) — edit them freely.
+2. **Pre-Edit / Pre-Shell Snapshots, Atomic Restore & Ledger (`scripts/pre_edit_backup.py`, `scripts/restore.py`, `scripts/ledger.py`, `scripts/audit_ledger.py`)**
+   - Snapshots protected configs, dirty git-tracked files, and deterministically parsed targets of mutating Bash/PowerShell commands (`rm`, `mv`, `cp`, `>`, `>>`, `sed -i`, `tee`, `Remove-Item`, `Set-Content`, `Out-File`, `Clear-Content`, `Add-Content`, `Move-Item`, `Copy-Item`).
+   - Restores any snapshotted file atomically via `restore.py` while keeping a `.pre-restore` safety copy.
+   - Logs every `allow` / `warn` / `deny` decision to `.agent-guard/decisions.jsonl` and audits hook health with `audit_ledger.py`.
+3. **Native Stop / SubagentStop Verification Gate (`scripts/stop_gate.py`, `scripts/verify_handoff.py`)**
+   - Runs your configured `verify_command` before a turn finishes and classifies output strictly as `PASS` / `FAIL` / `UNKNOWN` (supports Windows `.cmd`/`.bat` shims like `npm test` via `shutil.which` + COMSPEC).
+   - `skip_when_git_clean` (default `true`) keeps pure Q&A turns silent; includes a `stop_hook_active` stall circuit breaker (`max_strikes: 2`) and a hard per-session `max_total_blocks: 5` cap.
+
+## What `command_guard.py` Catches
 
 | Rule id | Catches |
 | --- | --- |
@@ -30,87 +40,56 @@ Rules written in `CLAUDE.md` are suggestions. During long refactoring sessions a
 | `protected-path-delete` | deleting `.git`, `.env`, `.claude/settings.json`, `config/secrets`, `.github/workflows` |
 | `protected-path-overwrite` | `Write` / `Edit` / `MultiEdit` / `NotebookEdit` into a protected path or the guard scripts themselves |
 
-Rules live in [`references/guard_rules.json`](references/guard_rules.json) - edit them freely.
-
-## Install
+## Quick Install (30 Seconds)
 
 ```bash
 git clone https://github.com/Illenom-Elo/claude-guard-lite
 cd claude-guard-lite
 
 # 1. Preview the merged .claude/settings.json (dry-run is the default)
-python scripts/install_hooks.py --project-dir . --dry-run
+python scripts/install_hooks.py --project-dir . --mode warn --with-stop-gate --dry-run
 
-# 2. Install in warn mode: exit 0 + additionalContext warning (safe first step)
-python scripts/install_hooks.py --project-dir . --mode warn --apply
+# 2. Install in warn mode + Stop verification gate (automatic .bak backup)
+python scripts/install_hooks.py --project-dir . --mode warn --with-stop-gate --verify-cmd "python -m unittest discover -s tests" --apply
 
-# 3. Switch to strict block mode: exit 2 + permissionDecision "deny"
-python scripts/install_hooks.py --project-dir . --mode block --apply
+# 3. Switch PreToolUse to strict block mode (exit 2 + permissionDecision "deny")
+python scripts/install_hooks.py --project-dir . --mode block --with-stop-gate --apply
 
-# 4. Remove only the guard's own entries, leaving your other hooks untouched
+# 4. List/restore a snapshotted file or audit the decision ledger
+python scripts/restore.py path/to/file.py --list
+python scripts/restore.py path/to/file.py --apply
+python scripts/audit_ledger.py --workspace .
+
+# 5. Cleanly uninstall only DSHWake Guard entries, leaving your other hooks untouched
 python scripts/install_hooks.py --project-dir . --uninstall
 ```
 
-The installer is lossless: it backs up an existing `settings.json` to `settings.json.bak-<timestamp>`,
-merges instead of overwriting, and `--uninstall` is idempotent.
+The installer is lossless: it backs up an existing `.claude/settings.json` to `settings.json.bak-<timestamp>`, merges instead of overwriting, and `--uninstall` is idempotent.
 
-It registers two `PreToolUse` entries:
+## Windows Notes
 
-```json
-{
-  "matcher": "Bash|PowerShell",
-  "hooks": [{ "type": "command", "command": "python \".../scripts/command_guard.py\" --mode block" }]
-}
-```
-
-and the same guard on `Write|Edit|MultiEdit|NotebookEdit`.
-
-## Windows notes
-
-- The hook reads raw bytes from stdin and decodes with a fallback chain:
-  `utf-8-sig` -> system preferred encoding -> `gb18030` -> replacement. A BOM or a cp936 payload will not
-  silently turn into an empty command.
-- `PowerShell` is registered as a first-class tool name next to `Bash`.
+- Hook stdin is read as raw bytes and decoded with a fallback chain: `utf-8-sig` -> system preferred encoding -> `gb18030` -> replacement. A UTF-8 BOM or cp936/GBK payload will not silently turn into an empty fail-open command.
+- `PowerShell` is registered as a first-class tool matcher alongside `Bash` (`Bash|PowerShell`).
+- Windows `.cmd`/`.bat` shims (such as `npm test`) are resolved cleanly in `stop_gate.py`.
 - Tested on Windows 11 with Python 3.11; macOS and Linux use the same standard-library APIs.
 
-## Scope and limitations
+## Scope and Limitations
 
 This is a **defense-in-depth seatbelt**, not an OS sandbox or a tamper-proof vault.
 
-- **Pattern matching, not a shell parser.** Encoded script blocks, variable indirection
-  (`Remove-Item $var`), colon-attached parameters (`Set-Content -Path:...`), interpreter one-liners
-  (`python -c`, `node -e`), batch wrappers, subshells, symlinks/junctions and 8.3 short names can evade
-  the rules. It stops accidents from a cooperative agent; it does not stop an adversary running as your
-  OS user.
-- **Same-user permissions.** Claude Code runs as you. File attributes and ACLs you set can be reverted by
-  the same user. For hard policy enforcement, combine hooks with OS-level isolation (VM, container,
-  separate user) and Claude Code's managed settings (`allowManagedHooksOnly`).
-- **No rollback in Lite.** Lite blocks and warns; it does not restore files. That is what Pro adds.
-- **Claude Code CLI only.** Cursor and other hosts use a different hook JSON contract and are not
-  supported.
+- **Pattern matching, not a shell parser.** Encoded script blocks, variable indirection (`Remove-Item $var`), colon-attached parameters (`Set-Content -Path:...`), interpreter one-liners (`python -c`, `node -e`), batch wrappers, subshells, symlinks/junctions, and 8.3 short names can evade static rules. It catches accidents from cooperative agents, not an adversary running as your OS user.
+- **Per-file snapshots, not a Git object store.** Snapshots cover protected configs, dirty tracked files, and explicitly parsed targets of mutating commands. Files touched by arbitrary build scripts (`npm run`, `python build.py`) are not statically predictable.
+- **Same-user permissions.** Claude Code runs as you. For hard policy enforcement, combine hooks with OS-level isolation (VM, container, separate user) and Claude Code's managed settings (`allowManagedHooksOnly`).
+- **Claude Code CLI only.** Cursor and other hosts use a different hook JSON contract and are not supported.
 
-## Tests
+## Tests (31 Unit Tests)
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-## DSHWake Guard Pro
+## License & Affiliation
 
-The commercial edition (single-seat license) adds the layer Lite deliberately leaves out:
+MIT License — see [LICENSE](LICENSE).
 
-| Capability | Lite (MIT) | Pro ($7, launch $6) |
-| --- | --- | --- |
-| Shell + write-tool guard, installer, BOM/GBK decoding | Yes | Yes |
-| Pre-edit and pre-shell per-file snapshots (including `.env`) | - | Yes |
-| `restore.py` atomic rollback with pre-restore safety copy | - | Yes |
-| `.agent-guard/decisions.jsonl` ledger + `audit_ledger.py` | - | Yes |
-| Native `Stop` / `SubagentStop` verification gate (PASS / FAIL / UNKNOWN) | - | Yes |
-| Unified installer: `--with-stop-gate --verify-cmd "..."` | - | Yes |
-
-Details and overview: **https://guard.dshwake.ltd**
-Direct Pro checkout ($6 launch): **https://l.creem.io/dshwake-github-readme**
-
-## License
-
-MIT - see [LICENSE](LICENSE).
+DSHWake Guard is an independent utility by DSHWake and is not affiliated with or endorsed by Anthropic. Claude Code is a trademark of Anthropic, PBC.

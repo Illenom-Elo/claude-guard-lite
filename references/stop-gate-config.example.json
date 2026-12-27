@@ -1,0 +1,9 @@
+{
+  "enabled": true,
+  "verify_command": "python -m unittest discover -s tests",
+  "timeout_sec": 60,
+  "max_strikes": 2,
+  "max_total_blocks": 5,
+  "skip_when_git_clean": true,
+  "block_on_unknown": false
+}

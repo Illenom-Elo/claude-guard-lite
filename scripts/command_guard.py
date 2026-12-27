@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Claude Guard Lite (MIT): zero-dependency Claude Code PreToolUse command & write guard.
+"""Deterministic Claude Code PreToolUse command safety guard (zero dependencies).
 
-Reads PreToolUse JSON from binary stdin with BOM/encoding fallback
-(utf-8-sig -> system preferred -> gb18030 -> replace), checks Bash/PowerShell commands
-and Write/Edit targets against references/guard_rules.json, and enforces:
-  - warn mode (default): exit 0 + standard Claude Code additionalContext warning JSON
-  - block mode:          exit 2 + standard Claude Code permissionDecision=deny JSON + stderr
-  - fail-open:           exit 0 on malformed stdin or internal error
+Reads a PreToolUse JSON payload from binary UTF-8 stdin, evaluates command-execution
+tools against references/guard_rules.json, logs every decision to
+.agent-guard/decisions.jsonl, and enforces warn (default) or block mode:
+  - warn mode:  exit 0 + standard Claude Code additionalContext warning JSON
+  - block mode: exit 2 + standard Claude Code permissionDecision=deny JSON + stderr
+  - fail-open:  exit 0 on malformed stdin or internal error (logs decision=error)
 """
 from __future__ import annotations
 
@@ -22,6 +22,9 @@ from typing import Any
 
 SKILL_ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEFAULT_RULES_PATH = SKILL_ROOT / "references" / "guard_rules.json"
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import ledger  # noqa: E402
 
 
 def load_rules(rules_path: pathlib.Path = DEFAULT_RULES_PATH) -> dict[str, Any]:
@@ -94,7 +97,7 @@ def _norm_path(path_text: str, workspace: pathlib.Path) -> str:
 
 
 def targets_protected_path(file_path: str, workspace: pathlib.Path, protected_paths: list[str]) -> str | None:
-    """Resolve symlinks / 8.3 short names via realpath and check protected paths + own skill dir."""
+    """Resolve 8.3 short names / symlinks via realpath and check protected path + own skill dir."""
     norm = _norm_path(file_path, workspace)
     if not norm:
         return None
@@ -127,8 +130,8 @@ def evaluate_command(command: str, rules_cfg: dict[str, Any]) -> dict[str, Any]:
         return {
             "allowed": False,
             "rule_id": "protected-path-delete",
-            "reason": f"Attempted deletion or overwrite of protected path '{hit_pp}'.",
-            "remediation": "Protected paths cannot be modified autonomously. Confirm with the user first.",
+            "reason": f"Attempted deletion of protected path '{hit_pp}'.",
+            "remediation": "Protected paths cannot be deleted autonomously. Confirm with the user first.",
         }
 
     for rule in rules_cfg.get("rules", []):
@@ -150,10 +153,11 @@ def resolve_mode(cli_mode: str | None, rules_cfg: dict[str, Any]) -> str:
 
 
 def read_stdin_utf8() -> str:
-    """Decode hook stdin with fallback chain: utf-8-sig -> preferred encoding -> gb18030 -> replace."""
+    """Decode hook stdin with zero-dependency fallback chain: utf-8-sig -> preferred encoding -> gb18030 -> replace."""
     raw = sys.stdin.buffer.read()
     if not raw:
         return ""
+    pref = ""
     try:
         pref = locale.getpreferredencoding(False) or ""
     except Exception:
@@ -177,6 +181,7 @@ def main(argv: list[str] | None = None) -> int:
     args, _ = parser.parse_known_args(argv)
 
     workspace = pathlib.Path.cwd()
+    ledger_rel = ledger.DEFAULT_LEDGER_REL
     try:
         raw = read_stdin_utf8()
         if not raw:
@@ -186,6 +191,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         rules_cfg = load_rules(args.rules)
+        ledger_rel = str(rules_cfg.get("ledger_file") or ledger.DEFAULT_LEDGER_REL)
         if payload.get("cwd"):
             workspace = pathlib.Path(str(payload["cwd"]))
 
@@ -196,6 +202,7 @@ def main(argv: list[str] | None = None) -> int:
         if not isinstance(tool_input, dict):
             return 0
         mode = resolve_mode(args.mode, rules_cfg)
+        session_id = str(payload.get("session_id") or "")
 
         if tool_name and tool_name in write_tools:
             target = str(
@@ -213,8 +220,9 @@ def main(argv: list[str] | None = None) -> int:
                 "allowed": False,
                 "rule_id": "protected-path-overwrite",
                 "reason": f"Write/Edit target '{hit}' is a protected guard/config path.",
-                "remediation": "Protected settings and guard scripts cannot be overwritten by the agent. Edit manually.",
+                "remediation": "Protected settings and guard scripts cannot be overwritten by the agent. Ask the user to edit them manually.",
             }
+            command = f"{tool_name} {target}"[:160]
         else:
             if tool_name and tool_name not in allowed_tools:
                 return 0
@@ -224,20 +232,60 @@ def main(argv: list[str] | None = None) -> int:
             verdict = evaluate_command(command, rules_cfg)
 
         if verdict["allowed"]:
+            ledger.append_decision(
+                workspace,
+                {
+                    "hook": "command_guard",
+                    "session_id": session_id,
+                    "tool_name": tool_name or "Bash",
+                    "mode": mode,
+                    "decision": "allow",
+                    "rule_id": None,
+                    "command_preview": command[:160],
+                },
+                rel_path=ledger_rel,
+            )
             return 0
 
         concise_reason = f"[{verdict['rule_id']}] {verdict['reason']} Remediation: {verdict['remediation']}"
         if mode == "warn":
+            ledger.append_decision(
+                workspace,
+                {
+                    "hook": "command_guard",
+                    "session_id": session_id,
+                    "tool_name": tool_name or "Bash",
+                    "mode": mode,
+                    "decision": "warn",
+                    "rule_id": verdict["rule_id"],
+                    "command_preview": command[:160],
+                },
+                rel_path=ledger_rel,
+            )
             out = {
                 "hookSpecificOutput": {
                     "hookEventName": "PreToolUse",
                     "permissionDecision": "allow",
-                    "additionalContext": f"[claude-guard-lite WARN] {concise_reason}",
+                    "additionalContext": f"[claude-guard WARN] {concise_reason}",
                 }
             }
             sys.stdout.buffer.write((json.dumps(out, ensure_ascii=False) + "\n").encode("utf-8"))
             return 0
 
+        # Block mode: exit 2 + standard Claude Code deny JSON + concise stderr
+        ledger.append_decision(
+            workspace,
+            {
+                "hook": "command_guard",
+                "session_id": session_id,
+                "tool_name": tool_name or "Bash",
+                "mode": mode,
+                "decision": "deny",
+                "rule_id": verdict["rule_id"],
+                "command_preview": command[:160],
+            },
+            rel_path=ledger_rel,
+        )
         out = {
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",
@@ -246,11 +294,20 @@ def main(argv: list[str] | None = None) -> int:
             }
         }
         sys.stdout.buffer.write((json.dumps(out, ensure_ascii=False) + "\n").encode("utf-8"))
-        sys.stderr.buffer.write((f"[claude-guard-lite BLOCKED] {concise_reason}\n").encode("utf-8"))
+        sys.stderr.buffer.write((f"[claude-guard BLOCKED] {concise_reason}\n").encode("utf-8"))
         return 2
     except Exception as exc:
+        ledger.append_decision(
+            workspace,
+            {
+                "hook": "command_guard",
+                "decision": "error",
+                "reason": f"{type(exc).__name__}: {exc}",
+            },
+            rel_path=ledger_rel,
+        )
         sys.stderr.buffer.write(
-            f"[claude-guard-lite] fail-open internal error: {type(exc).__name__}: {exc}\n".encode("utf-8")
+            f"[claude-guard] fail-open internal error: {type(exc).__name__}: {exc}\n".encode("utf-8")
         )
         return 0
 
